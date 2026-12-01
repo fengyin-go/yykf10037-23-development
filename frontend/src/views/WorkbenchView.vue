@@ -9,6 +9,22 @@
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
+        <RouterLink
+          v-if="meta.key === 'first_aid'"
+          class="btn"
+          data-testid="open-medical-transfer"
+          to="/medical-transfer"
+        >
+          批量安排转运
+        </RouterLink>
+        <RouterLink
+          v-if="meta.key === 'transport'"
+          class="btn"
+          data-testid="open-medical-transfer"
+          to="/medical-transfer"
+        >
+          乘车签放联与发车核验
+        </RouterLink>
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
@@ -73,7 +89,7 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in createFields" :key="field" class="create-field">
           <span>{{ field }}</span>
           <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
         </label>
@@ -95,6 +111,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import {
   createEntry,
@@ -106,6 +123,7 @@ import {
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const router = useRouter()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
@@ -115,6 +133,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+// 登记表单只收必填字段；列表字段里陪护、身份核对、签放状态等由转运流程维护。
+const createFields = computed(() => meta.requiredFields ?? meta.fields)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -145,7 +165,7 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFields.value.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
 }
@@ -167,6 +187,19 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  // 伤员的确认转送和救护车的确认发车都不能逐条办理，统一转到乘车签放流程。
+  if (meta.key === 'first_aid' && action === '确认转送') {
+    await router.push('/medical-transfer')
+    return
+  }
+  if (
+    meta.key === 'transport'
+    && action === '确认发车'
+    && (String(row['车辆用途'] ?? '') === '伤员转运' || String(row['车辆类型'] ?? '').includes('救护车'))
+  ) {
+    await router.push('/medical-transfer')
+    return
+  }
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
